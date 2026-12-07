@@ -1,4 +1,3 @@
-import json
 import os
 import shutil
 import time
@@ -109,27 +108,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "DynamicPromptChain": "动态提示词链",
     "FastGroupsBypasser": "快速分组开关",
 }
-
-# --- 前端报错诊断：浏览器里的未捕获异常写到 diag.jsonl，方便定位 Nodes 2.0 下的崩溃 ---
-@PromptServer.instance.routes.post("/geniusewzq/diag")
-async def gswq_diag(request):
-    try:
-        data = await request.json()
-    except Exception:
-        data = {"raw": "bad json"}
-    try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "diag.jsonl")
-        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        if isinstance(data, dict):
-            rec.update(data)
-        else:
-            rec["data"] = data
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    return web.json_response({"ok": True})
-
 
 # ！！！极其重要：必须指定这个目录，前端 JS 才会生效
 WEB_DIRECTORY = "./web"
