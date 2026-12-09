@@ -3,7 +3,6 @@ import shutil
 import time
 from aiohttp import web
 from server import PromptServer
-from .aspect_ratio_switcher import AspectRatioSwitcher
 from .aspect_ratio_switcher_pro import AspectRatioSwitcherPro
 from .webp_bridge import WebpLongVideoBridgeFinal 
 from .character_selector import VisualCharacterSelector
@@ -92,7 +91,6 @@ async def restore_image(request):
 
 # --- 原有的节点映射 ---
 NODE_CLASS_MAPPINGS = {
-    "AspectRatioSwitcher": AspectRatioSwitcher,
     "AspectRatioSwitcherPro": AspectRatioSwitcherPro,
     "WebpLongVideoBridgeFinal": WebpLongVideoBridgeFinal,
     "VisualCharacterSelector": VisualCharacterSelector,
@@ -101,8 +99,7 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "AspectRatioSwitcher": "比例切换器",
-    "AspectRatioSwitcherPro": "比例切换器 Pro",
+    "AspectRatioSwitcherPro": "比例切换器",
     "WebpLongVideoBridgeFinal": "截取关键帧",
     "VisualCharacterSelector": "视觉资源库",
     "DynamicPromptChain": "动态提示词链",
@@ -115,7 +112,7 @@ WEB_DIRECTORY = "./web"
 __all__ = ['NODE_CLASS_MAPPINGS', 'NODE_DISPLAY_NAME_MAPPINGS', 'WEB_DIRECTORY']
 
 # 版本标记：ComfyUI 启动日志中看到此行即确认加载的是最后一版
-print("[geniusewzq_tools] v2.0.0 已加载：6 个节点（视觉资源库/比例切换器/比例切换器 Pro/截取关键帧/动态提示词链/快速分组开关）")
+print("[geniusewzq_tools] v2.0.0 已加载：5 个节点（视觉资源库/比例切换器/截取关键帧/动态提示词链/快速分组开关）")
 
 
 

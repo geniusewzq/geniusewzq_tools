@@ -103,7 +103,7 @@ const SKILLS = ["人像摄影", "景别", "镜头逻辑", "人物关系", "光�
     "质感", "动作", "镜头", "服装", "场景", "情绪", "材质", "表情", "天气", "时间", "背景", "视角"];
 function extrasOf(node) {
     const v = (node.properties || {}).pf_extras;
-    /* 侧重默认不选：没存过就是空，点哪个算哪个 */
+    /* 侧重默认不选：没存过就是空；选中项跟工作流存在节点 properties 里 */
     return Array.isArray(v) ? v.filter((x) => SKILLS.includes(x)) : [];
 }
 
@@ -297,7 +297,7 @@ function buildUI(node, hooks = {}) {
     const btnFav = mkToolBtn("★ 收藏", "把下面的输出提示词存进收藏夹");
     const btnFavList = mkToolBtn("收藏夹 0 ▾", "打开收藏夹");
     const btnTr = mkToolBtn("翻译", "把输出提示词翻译成英文标签");
-    const btnOpt = mkToolBtn("✦ 优化提示词", "按你的要求 + 目标模型的规则重写", true);
+    const btnOpt = mkToolBtn("✦ 优化提示词", "按你的要求 + 目标模型的规则重写");
     const btnExp = mkToolBtn("✦ 深度扩写", "按你的要求 + 目标模型的规则扩写细节");
     const btnRand = mkToolBtn("🎲 随机", "随机拼一串：每个小类只出一个");
     toolRow.append(btnApi, btnFav, btnFavList, btnTr, btnOpt, btnExp);
@@ -327,7 +327,7 @@ function buildUI(node, hooks = {}) {
     });
     /* 外面套一层：textarea 不能有子元素，手柄只能挂在包裹层右下角 */
     const reqWrap = css(document.createElement("div"), {
-        position: "relative", flex: "0 0 auto", width: "100%", height: "54px", boxSizing: "border-box",
+        position: "relative", flex: "1 1 auto", width: "100%", height: "54px", minHeight: "32px", boxSizing: "border-box",
     });
     reqWrap.className = "pf-req-wrap";
     reqWrap.appendChild(req);
@@ -391,7 +391,7 @@ function buildUI(node, hooks = {}) {
 
     /* 输出区也套一层：手柄挂在框外，免得被 contentEditable 吃进正文 */
     const edWrap = css(document.createElement("div"), {
-        position: "relative", flex: "0 1 auto", width: "100%", height: "96px",
+        position: "relative", flex: "1 1 auto", width: "100%", height: "96px",
         minHeight: "44px", boxSizing: "border-box",
     });
     edWrap.className = "pf-ed-wrap";
@@ -487,11 +487,6 @@ function buildUI(node, hooks = {}) {
         alignItems: "center", alignContent: "flex-start", minHeight: "20px", flex: "0 0 auto",
     });
     skRow.className = "pf-skrow";
-    const skLabel = css(document.createElement("span"), {
-        fontSize: "10px", color: "var(--muted-foreground, #8a8a8a)", flex: "0 0 auto",
-    });
-    skLabel.textContent = "侧重";
-    skRow.appendChild(skLabel);
     const skBtns = new Map();
     const paintSkills = () => {
         const on = new Set(extrasOf(node));
@@ -1687,6 +1682,7 @@ function buildUI(node, hooks = {}) {
         },
         fromWidget: () => enrichThenRender(getText(node)),
         appendChip,
+        paintSkills: () => paintSkills(),
     };
 }
 
@@ -1858,31 +1854,6 @@ app.registerExtension({
                 st.height = "auto";
                 st.minHeight = "0px";
                 st.bottom = "0px";
-                /* 输出框第一次铺满时按剩余空间定高；之后高度完全交给右下角手柄 */
-                if (!ui.root.__pfEdFit) {
-                    const topEl = ui.root.firstElementChild;
-                    const edw = ui.root.querySelector(".pf-ed-wrap");
-                    if (topEl && edw && ui.root.clientHeight > 60) {
-                        ui.root.__pfEdFit = true;
-                        const others = Array.from(topEl.children).filter((c) => c !== edw)
-                            .reduce((a, c) => a + c.offsetHeight, 0);
-                        const gaps = Math.max(0, topEl.children.length - 1) * 4;
-                        const extra = Array.from(ui.root.children).filter((c) => c !== topEl)
-                            .reduce((a, c) => a + (c.style.display === "none" ? 0 : c.offsetHeight), 0);
-                        const saved = Math.round(Number((node.properties || {}).pf_ed_h || 0));
-                        edw.style.height = (saved > 40 ? saved : Math.max(70, Math.round(ui.root.clientHeight - others - gaps - extra - 14))) + "px";
-                    }
-                }
-                /* 首次铺满时如果节点太矮装不下内容，补一次高度；之后高度完全交给用户拖 */
-                if (!ui.root.__pfFitOnce) {
-                    const ch = ui.root.clientHeight;
-                    if (ch > 40 && ch < 270) {
-                        ui.root.__pfFitOnce = true;
-                        try {
-                            node.setSize([node.size[0], Math.round(node.size[1] + (270 - ch))]);
-                        } catch (e) { /* ignore */ }
-                    }
-                }
             };
             const syncPfSoon = () => {
                 syncPfHeight();
@@ -2021,7 +1992,36 @@ app.registerExtension({
                 if (Math.abs(node.size[1] - want) > 8) setNodeHeight(want);
                 apply();
             };
+            const hugBottom = () => {
+                if (!ui.root.isConnected || inVueLayout()) return;
+                if ((ui.root.__pfHugs || 0) >= 6) return;
+                const cv = app.canvas && app.canvas.canvas;
+                const ds = app.canvas && app.canvas.ds;
+                if (!cv || !ds) return;
+                if (!(ui.root.getBoundingClientRect().height > 40)) return;
+                const top = ui.root.firstElementChild || ui.root;
+                let anchorBottom = ui.root.getBoundingClientRect().bottom;
+                for (const c of top.children) {
+                    const r = c.getBoundingClientRect();
+                    if (r.height > 0 && r.bottom > anchorBottom) anchorBottom = r.bottom;
+                }
+                const cvR = cv.getBoundingClientRect();
+                const nodeBottom = cvR.top + (node.pos[1] + node.size[1]) * ds.scale + ds.offset[1];
+                const gap = nodeBottom - anchorBottom;
+                if (gap <= 10) return;
+                ui.root.__pfHugs = (ui.root.__pfHugs || 0) + 1;
+                syncing = true;
+                try {
+                    node.setSize([node.size[0], Math.max(240, Math.round(node.size[1] - (gap - 12)))]);
+                } finally {
+                    syncing = false;
+                }
+                apply();
+            };
+
             [500, 1200, 2500].forEach((d) => setTimeout(settle, d));
+            [700, 1500].forEach((d) => setTimeout(() => { if (node._pf) node._pf.paintSkills(); }, d));
+            [900, 1600, 2800].forEach((d) => setTimeout(hugBottom, d));
             hooks.onTagsToggle = () => {
                 if (inVueLayout()) {
                     /* 标签面板夹在「提示词要求」上面，展开时把节点按面板实际高度整体撑高、
@@ -2067,7 +2067,7 @@ app.registerExtension({
             node.onConfigure = function (info) {
                 const out = prevConf ? prevConf.apply(this, arguments) : undefined;
                 hideNative();
-                setTimeout(() => { hideNative(); ui.fromWidget(); }, 60);
+                setTimeout(() => { hideNative(); ui.fromWidget(); ui.paintSkills(); }, 60);
                 return out;
             };
 

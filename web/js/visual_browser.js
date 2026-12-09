@@ -693,7 +693,11 @@ app.registerExtension({
                     pathWidget.value = stripTrailingSlash(normSlashes(abs));
                     memoryWidget.value = ".";
                     node.expandedFolders = new Set(["."]);
-                    if (pathWidget.callback) return pathWidget.callback.call(pathWidget, pathWidget.value);
+                    /* 换库根后旧目录树不能残留，否则侧栏还显示上一个库的文件夹 */
+                    node.listingLoaded = new Set();
+                    node.childCounts = {};
+                    node.galleryData = { tree: {}, prompts: {}, mtimes: {}, sizes: {}, bytes: {} };
+                    if (pathWidget.callback) pathWidget.callback.call(pathWidget, pathWidget.value);
                     return refreshGallery();
                 };
                 const folderExists = (folder) => {
@@ -943,9 +947,15 @@ app.registerExtension({
                         border: "1px solid #00ecff", borderRadius: "3px", fontSize: "11px",
                         padding: "2px 6px", outline: "none", boxSizing: "border-box", height: "22px"
                     });
+                    let done = false;
                     const finish = async (commit) => {
+                        if (done) return;
+                        done = true;
                         const typed = input.value;
-                        input.remove();
+                        // remove() 会同步触发 blur：先摘掉 blur 监听，否则 blur 里的 finish(false) 会抢先移除，
+                        // 外层这次 remove() 抛 NotFoundError，回车跳转就整个中断
+                        input.onblur = null;
+                        if (input.parentNode) input.remove();
                         Array.from(crumbBar.children).forEach(el => { el.style.display = ""; });
                         if (!commit) { renderBreadcrumb(); return; }
                         const res = await resolveTypedPath(typed);

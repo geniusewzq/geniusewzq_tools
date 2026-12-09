@@ -51,6 +51,7 @@ const buildPanel = (node) => {
     const panel = document.createElement("div");
     panel.style.cssText = "display:flex;flex-direction:column;gap:" + ROW_GAP + "px;padding:" + PANEL_PAD + "px 6px;box-sizing:border-box;width:100%;background:#1e1e1e;border:1px solid #3a3a3a;border-radius:4px;overflow-y:auto;overflow-x:hidden;";
     node._gswqFgPanel = panel;
+    node._gswqFgDom = false;   // 只有面板真的挂进 Nodes 2.0 卡片时才为 true
 
     // Nodes 2.0（Vue 节点）里 DOM widget 在节点卡片内部，卡片只有 min-height。
     // 面板一旦参与文档流，它的高度就会顶高卡片、被前端记成 contentSize 下限，
@@ -61,12 +62,17 @@ const buildPanel = (node) => {
         const card = panel.closest(".lg-node");
         const st = panel.style;
         if (!card) {
+            // 经典画布：画布自己画按钮，DOM 面板整个收起来，否则它会被摆到节点左上角
+            node._gswqFgDom = false;
+            st.display = "none";
             if (st.position === "absolute") {
                 Object.assign(st, { position: "relative", top: "", left: "", right: "", bottom: "", width: "100%" });
                 st.height = "";
             }
             return;
         }
+        node._gswqFgDom = true;
+        st.display = "flex";
         if (st.position === "absolute") return;
         const cardW = card.offsetWidth;
         if (!(cardW > 0) || !(panel.offsetWidth > 20)) return; // 布局未完成，等下一帧
@@ -141,12 +147,8 @@ const buildPanel = (node) => {
     });
     widget.serialize = false;
     widget.serializeValue = () => undefined;
-    widget.computeLayoutSize = () => {
-        // 卡片内部（Nodes 2.0）时面板已脱离文档流，不占布局高度
-        if (panel.isConnected && panel.closest(".lg-node")) return { minHeight: 0, maxHeight: 0, minWidth: 0 };
-        const h = panelHeight(groupsOf().length);
-        return { minHeight: h, maxHeight: h, minWidth: 0 };
-    };
+    // 面板不参与布局：Nodes 2.0 里已脱离文档流，经典画布下整块隐藏（按钮由 canvas 画）
+    widget.computeLayoutSize = () => ({ minHeight: 0, maxHeight: 0, minWidth: 0 });
 
     render();
     let lastSig = groupsSignature();
@@ -172,6 +174,7 @@ const buildPanel = (node) => {
         if (node._gswqFgTimer) clearInterval(node._gswqFgTimer);
         node._gswqFgTimer = null;
         node._gswqFgPanel = null;
+        node._gswqFgDom = false;
         if (prevRemoved) prevRemoved.apply(this, arguments);
     };
 };
@@ -193,7 +196,7 @@ app.registerExtension({
         // ---- 旧画布前端回退：DOM 面板没挂上时继续用前景绘制 ----
         nodeType.prototype.onDrawForeground = function (ctx) {
             if (this.flags && this.flags.collapsed) return;
-            if (this._gswqFgPanel && this._gswqFgPanel.isConnected) return;
+            if (this._gswqFgDom) return;
             const groups = groupsOf();
             if (!groups || groups.length === 0) {
                 ctx.fillStyle = "#666";
@@ -231,7 +234,7 @@ app.registerExtension({
         };
 
         nodeType.prototype.onMouseDown = function (e, pos) {
-            if (this._gswqFgPanel && this._gswqFgPanel.isConnected) return false;
+            if (this._gswqFgDom) return false;
             if (pos[1] <= 10) return undefined;
             const index = Math.floor((pos[1] - 10) / 43);
             const groups = groupsOf();
