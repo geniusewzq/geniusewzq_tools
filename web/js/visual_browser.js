@@ -124,9 +124,17 @@ app.registerExtension({
 
                 const mainWrapper = document.createElement("div");
                 Object.assign(mainWrapper.style, {
+                    display: "flex", flexDirection: "column", background: "transparent",
+                    border: "none", borderRadius: "0", width: "100%",
+                    height: "100%", overflow: "visible", position: "relative"
+                });
+                // 浏览框（工具栏 + 画廊）自己带边框和底色；前置提示词框在它外面，直接贴节点底色
+                const panelInner = document.createElement("div");
+                Object.assign(panelInner.style, {
                     display: "flex", flexDirection: "column", background: "#1a1a1a",
                     border: "1px solid #444", borderRadius: "4px", width: "100%",
-                    height: "100%", overflow: "hidden", position: "relative"
+                    flex: "1", minHeight: "0", overflow: "hidden", position: "relative",
+                    boxSizing: "border-box"
                 });
 
                 // --- Nodes 2.0（Vue 节点）尺寸适配 ---
@@ -588,14 +596,168 @@ app.registerExtension({
                 overlay.onclick = (e) => { if (e.target === overlay) closeOverlayWithFlush(); };
                 prevBtn.onclick = (e) => { e.stopPropagation(); stepPreview(-1); };
                 nextBtn.onclick = (e) => { e.stopPropagation(); stepPreview(1); };
+                // --- 参考图前置提示词：在浏览框外面（端口行下面、浏览框上面），下沿可拖动改高度 ---
+                // 三个新控件都不画原生行：文字用这个输入框，两个开关用下面的胶囊
+                const prefixWidget = node.widgets.find(w => w.name === "prefix_prompt");
+                const usePrefixWidget = node.widgets.find(w => w.name === "use_prefix");
+                const useImgWidget = node.widgets.find(w => w.name === "use_image_prompt");
+                if (prefixWidget) prefixWidget.type = "hidden";
+                if (usePrefixWidget) usePrefixWidget.type = "hidden";
+                if (useImgWidget) useImgWidget.type = "hidden";
+
+                const gswqIsOn = (w, def) => {
+                    if (!w) return def;
+                    const v = w.value;
+                    if (v === undefined || v === null || v === "") return def;
+                    return !(v === false || v === 0 || v === "false" || v === "False");
+                };
+
+                const mkToggle = (label, getOn, setOn) => {
+                    const wrapS = document.createElement("div");
+                    Object.assign(wrapS.style, {
+                        display: "flex", alignItems: "center", gap: "5px", flexShrink: "0",
+                        cursor: "pointer", userSelect: "none", fontSize: "12px", color: "#ddd",
+                        alignSelf: "center"
+                    });
+                    wrapS.title = label + "：关掉后这一段不出现在输出里，其他输出不受影响";
+                    const track = document.createElement("div");
+                    Object.assign(track.style, {
+                        width: "30px", height: "16px", borderRadius: "9px", background: "#555",
+                        position: "relative", transition: "background .15s", flexShrink: "0"
+                    });
+                    const knob = document.createElement("div");
+                    Object.assign(knob.style, {
+                        position: "absolute", top: "2px", left: "2px", width: "12px", height: "12px",
+                        borderRadius: "50%", background: "#fff", transition: "left .15s"
+                    });
+                    track.appendChild(knob);
+                    // 开关后面不带文字，名称只留在 title 里
+                    wrapS.appendChild(track);
+                    const paint = () => {
+                        const on = !!getOn();
+                        track.style.background = on ? "#3ba55d" : "#555";
+                        knob.style.left = on ? "16px" : "2px";
+                    };
+                    wrapS.onclick = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setOn(!getOn());
+                        paint();
+                        if (node.setDirtyCanvas) node.setDirtyCanvas(true, true);
+                    };
+                    paint();
+                    wrapS.gswqPaint = paint;
+                    return wrapS;
+                };
+
+                const swPrefix = mkToggle("前置", () => gswqIsOn(usePrefixWidget, true), (v) => { if (usePrefixWidget) usePrefixWidget.value = v; });
+                const swImg = mkToggle("图片提示词", () => gswqIsOn(useImgWidget, true), (v) => { if (useImgWidget) useImgWidget.value = v; });
+
+                const prefixRow = document.createElement("div");
+                Object.assign(prefixRow.style, {
+                    display: "flex", alignItems: "stretch", gap: "6px",
+                    padding: "2px 0 6px", flexShrink: "0"
+                });
+                const prefixBox = document.createElement("div");
+                Object.assign(prefixBox.style, {
+                    flex: "1", minWidth: "0", position: "relative", boxSizing: "border-box",
+                    background: "#1a1a1a", border: "1px solid #444", borderRadius: "4px",
+                    padding: "4px 6px 5px"
+                });
+                const prefixArea = document.createElement("textarea");
+                // 提示只作为占位显示：为空时出现，一旦有文字就消失，且不额外占高度
+                prefixArea.placeholder = "参考图前置提示词 · 可留空";
+                Object.assign(prefixArea.style, {
+                    display: "block", width: "100%", background: "transparent", border: "none",
+                    outline: "none", resize: "none", color: "#ddd", fontSize: "12px",
+                    lineHeight: "16px", fontFamily: "inherit", boxSizing: "border-box", padding: "0"
+                });
+                const prefixHandle = document.createElement("div");
+                Object.assign(prefixHandle.style, {
+                    height: "7px", margin: "1px -6px -5px", cursor: "ns-resize",
+                    display: "flex", alignItems: "center", justifyContent: "center"
+                });
+                const handleBar = document.createElement("div");
+                Object.assign(handleBar.style, { width: "26px", height: "2px", borderRadius: "1px", background: "#555" });
+                prefixHandle.appendChild(handleBar);
+                prefixBox.appendChild(prefixArea);
+                prefixBox.appendChild(prefixHandle);
+                prefixRow.appendChild(prefixBox);
+                prefixRow.appendChild(swPrefix);
+
+                node.properties = node.properties || {};
+                const applyPrefixHeight = () => {
+                    // 默认只留一行；旧版把 64 当默认值写进 properties，首次加载顺手收敛到一行
+                    const props = node.properties;
+                    if (props.gswqPrefixHV2 !== true) {
+                        if (props.gswqPrefixH == null || Number(props.gswqPrefixH) === 64) props.gswqPrefixH = 17;
+                        props.gswqPrefixHV2 = true;
+                    }
+                    const h = Math.max(17, Math.min(400, Number(props.gswqPrefixH) || 17));
+                    prefixArea.style.height = h + "px";
+                };
+                applyPrefixHeight();
+                prefixArea.value = prefixWidget ? String(prefixWidget.value || "") : "";
+                prefixArea.addEventListener("input", () => {
+                    if (prefixWidget) prefixWidget.value = prefixArea.value;
+                    if (node.setDirtyCanvas) node.setDirtyCanvas(true, true);
+                });
+                prefixArea.addEventListener("keydown", (e) => e.stopPropagation());
+                // 拖动下沿改高度：只改界面，不改输出；高度随工作流存在 node.properties
+                prefixHandle.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const startY = e.clientY;
+                    const startH = parseInt(prefixArea.style.height, 10) || 17;
+                    const onMove = (ev) => {
+                        const h = Math.max(17, Math.min(400, startH + (ev.clientY - startY)));
+                        prefixArea.style.height = h + "px";
+                        node.properties.gswqPrefixH = h;
+                        if (typeof updateVirtualScroll === "function") updateVirtualScroll();
+                    };
+                    const onUp = () => {
+                        document.removeEventListener("mousemove", onMove);
+                        document.removeEventListener("mouseup", onUp);
+                        document.body.style.cursor = "default";
+                    };
+                    document.body.style.cursor = "ns-resize";
+                    document.addEventListener("mousemove", onMove);
+                    document.addEventListener("mouseup", onUp);
+                });
+
+                // 旧工作流只有 4 个 widgets_values（base/image/memory/preview），新加的 3 项不能顶掉后两位
+                const prevOnConfigureW = node.onConfigure;
+                node.onConfigure = function () {
+                    if (prevOnConfigureW) prevOnConfigureW.apply(this, arguments);
+                    try {
+                        const wv = this.widgets_values || [];
+                        if (wv.length === 4) {
+                            if (memoryWidget) memoryWidget.value = wv[2] == null ? "." : wv[2];
+                            if (previewWidget) previewWidget.value = wv[3] || "";
+                            if (prefixWidget) prefixWidget.value = "";
+                            if (usePrefixWidget) usePrefixWidget.value = true;
+                            if (useImgWidget) useImgWidget.value = true;
+                        }
+                        if (usePrefixWidget) usePrefixWidget.value = gswqIsOn(usePrefixWidget, true);
+                        if (useImgWidget) useImgWidget.value = gswqIsOn(useImgWidget, true);
+                        if (prefixWidget && typeof prefixWidget.value !== "string") prefixWidget.value = "";
+                        prefixArea.value = prefixWidget ? String(prefixWidget.value || "") : "";
+                        swPrefix.gswqPaint();
+                        swImg.gswqPaint();
+                        applyPrefixHeight();
+                    } catch (err) {
+                        console.warn("[geniusewzq] 前置提示词控件恢复失败", err);
+                    }
+                };
+
                 // --- 工具栏（一排）：上一级 / 面包屑路径 / 视图 / 排序 / 刷新 ---
                 const topBar = document.createElement("div");
                 topBar.style = "display:flex; padding:4px 8px; background:#252525; border-bottom:1px solid #333; flex-shrink:0; height:34px; align-items:center; gap:6px; box-sizing:border-box;";
                 const btnStyle = (active) => `cursor:pointer; font-size:10px; padding:3px 8px; background:${active?"#444":"#222"}; color:${active?"#00ecff":"#888"}; border:1px solid #555; border-radius:3px; outline:none;`;
                 const modeGroup = document.createElement("div");
                 modeGroup.style = "display:flex; gap:4px; flex-shrink:0;";
-                const btnLarge = document.createElement("button"); btnLarge.innerText = "🖼️ 大图"; btnLarge.style = btnStyle(node.viewMode === "large");
-                const btnList = document.createElement("button"); btnList.innerText = "📜 列表"; btnList.style = btnStyle(node.viewMode === "list");
+                const btnLarge = document.createElement("button"); btnLarge.innerText = "🖼️"; btnLarge.title = "大图"; btnLarge.style = btnStyle(node.viewMode === "large");
+                const btnList = document.createElement("button"); btnList.innerText = "📜"; btnList.title = "列表"; btnList.style = btnStyle(node.viewMode === "list");
                 modeGroup.appendChild(btnLarge); modeGroup.appendChild(btnList);
 
                 const sortSelect = document.createElement("select");
@@ -625,6 +787,7 @@ app.registerExtension({
                 topBar.appendChild(locateBtn); topBar.appendChild(upBtn); topBar.appendChild(crumbBar);
                 topBar.appendChild(refreshBtn);
                 topBar.appendChild(modeGroup); topBar.appendChild(sortSelect);
+                topBar.appendChild(swImg);
 
                 const bodyContainer = document.createElement("div");
                 bodyContainer.style = "display:flex; flex:1; overflow:hidden; position:relative;";
@@ -638,7 +801,9 @@ app.registerExtension({
                 const itemContainer = document.createElement("div"); itemContainer.style = "position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;";
                 viewport.appendChild(ghostContent); viewport.appendChild(itemContainer);
                 bodyContainer.appendChild(sidebar); bodyContainer.appendChild(resizer); bodyContainer.appendChild(viewport);
-                mainWrapper.appendChild(topBar); mainWrapper.appendChild(bodyContainer);
+                mainWrapper.appendChild(prefixRow);
+                mainWrapper.appendChild(panelInner);
+                panelInner.appendChild(topBar); panelInner.appendChild(bodyContainer);
 
                 // --- 文件夹导航辅助：路径规范化 / 展开状态 / 面包屑 ---
                 const normalizeFolder = (p) => {

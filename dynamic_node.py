@@ -30,5 +30,5 @@ class DynamicPromptChain:
             if val is not None and str(val).strip():
                 prompts.append(str(val).strip())
 
-        # 返回：clip 直通 + 合并文本
-        return (clip, ", ".join(prompts))
+        # 返回：clip 直通 + 合并文本（每个 input 之间用换行连接，不再用逗号）
+        return (clip, "\n".join(prompts))

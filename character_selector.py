@@ -22,6 +22,12 @@ class VisualCharacterSelector:
             "required": {
                 "base_directory": ("STRING", {"default": default_path}),
                 "image_path": ("STRING", {"default": ""}),
+            },
+            # 三个都是非必要项：不填/关掉就完全不出现，也不影响其他输出
+            "optional": {
+                "prefix_prompt": ("STRING", {"default": "", "multiline": True}),
+                "use_prefix": ("BOOLEAN", {"default": True, "label_on": "输出前置提示词", "label_off": "不输出前置提示词"}),
+                "use_image_prompt": ("BOOLEAN", {"default": True, "label_on": "输出图片提示词", "label_off": "不输出图片提示词"}),
             }
         }
 
@@ -32,7 +38,7 @@ class VisualCharacterSelector:
     CATEGORY = "geniusewzq_tools"
 
     @classmethod
-    def IS_CHANGED(cls, base_directory, image_path):
+    def IS_CHANGED(cls, **kwargs):
         """
         确保节点每次都会重新执行，以读取可能已更新的提示词文件。
         返回当前时间戳，使ComfyUI认为节点状态已变化。
@@ -40,10 +46,13 @@ class VisualCharacterSelector:
         import time
         return time.time()
 
-    def load_image(self, base_directory, image_path):
-        # 默认空返回
+    def load_image(self, base_directory, image_path, prefix_prompt="", use_prefix=True, use_image_prompt=True):
+        # 前置提示词：开关关掉、或者根本没填 → 这一整段不存在，不留空行
+        prefix_text = str(prefix_prompt or "").strip() if use_prefix else ""
+
+        # 默认空返回：没选图时图像给空张量；提示词只剩前置（前置也空就是空字符串，和以前一致）
         if not image_path or not os.path.exists(image_path):
-            return (torch.zeros([1, 64, 64, 3]), "")
+            return (torch.zeros([1, 64, 64, 3]), prefix_text)
 
         # 1. 加载图像并转换为 Tensor
         img_tensor = torch.zeros([1, 64, 64, 3])
@@ -57,17 +66,20 @@ class VisualCharacterSelector:
         except Exception as e:
             print(f"图片加载失败: {e}")
 
-        # 2. 逻辑新增：读取同名 txt 内容
+        # 2. 读同名 txt（图片提示词开关关掉就完全不读、不输出）
         prompt_text = ""
-        txt_path = os.path.splitext(image_path)[0] + ".txt"
-        if os.path.exists(txt_path):
-            try:
-                with open(txt_path, "r", encoding="utf-8") as f:
-                    prompt_text = f.read()
-            except Exception as e:
-                print(f"读取提示词文件失败: {e}")
+        if use_image_prompt:
+            txt_path = os.path.splitext(image_path)[0] + ".txt"
+            if os.path.exists(txt_path):
+                try:
+                    with open(txt_path, "r", encoding="utf-8") as f:
+                        prompt_text = f.read().strip()
+                except Exception as e:
+                    print(f"读取提示词文件失败: {e}")
 
-        return (img_tensor, prompt_text)
+        # 3. 拼接：前置在前，回车换行接图片自带提示词；两边各自为空时不留空行
+        parts = [p for p in (prefix_text, prompt_text) if p]
+        return (img_tensor, "\n".join(parts))
 
 # --- 路由部分：供前端画廊调用 ---
 

@@ -230,6 +230,65 @@ app.registerExtension({
                 byName["自定义高度"].disabled = pass || !manual;
             };
 
+            // ---- 连线状态自愈（决策 9 补强）----
+            // Node 2.0（Vue 节点）里 onConnectionsChange 并不总能触发；一旦漏触发，
+            // 开关会一直停在「节点自建空白Latent」且置灰拨不动。这里不依赖任何事件，
+            // 每帧直接读输入端口的连线状态并同步开关值/可交互状态。
+            node._gswqHadLink = false;
+            node._gswqManualOff = false;
+            node._gswqLastValue = undefined;
+            const latentLinkId = () => {
+                const input = (node.inputs || []).find((i) => String(i && i.type).toUpperCase() === "LATENT");
+                return input ? input.link : null;
+            };
+            const linkAlive = (id) => {
+                const links = node.graph && node.graph.links;
+                if (id == null || !links) return id != null;
+                if (typeof links.has === "function") return links.has(id);
+                return !!links[id];
+            };
+            node._gswqSyncLinkState = () => {
+                const w = byName["Latent来源"];
+                if (!w) return;
+                const id = latentLinkId();
+                const hasLink = id != null && linkAlive(id);
+                if (!hasLink) {
+                    node._gswqHadLink = false;
+                    node._gswqManualOff = false;
+                    if (w.disabled !== true) w.disabled = true;
+                    if (w.value !== false) {
+                        w.value = false;
+                        node._gswqApplyLocks();
+                        node._gswqUpdate();
+                    }
+                    node._gswqLastValue = false;
+                    return;
+                }
+                if (w.disabled !== false) w.disabled = false;
+                if (node._gswqRestoring || node._gswqLoading) {
+                    // 工作流还原中：只解锁，不判「用户手动拨动」
+                    node._gswqHadLink = true;
+                    node._gswqLastValue = w.value;
+                    return;
+                }
+                if (!node._gswqHadLink) {
+                    // 断开→连上的瞬间：默认切到透传（用户手动关过的除外）
+                    node._gswqHadLink = true;
+                    if (!node._gswqManualOff) w.value = true;
+                    node._gswqLastValue = w.value;
+                    node._gswqApplyLocks();
+                    node._gswqUpdate();
+                    return;
+                }
+                // 已连线：值不等于上一帧我们写入的值 → 说明是用户手动拨的
+                if (node._gswqLastValue !== undefined && w.value !== node._gswqLastValue) {
+                    node._gswqManualOff = w.value === false;
+                }
+                const target = node._gswqManualOff ? false : true;
+                if (w.value !== target) w.value = target;
+                node._gswqLastValue = w.value;
+            };
+
             // ---- 计算（与后端同口径，仅用于百万像素模式回填显示） ----
             const calc = (manual) => {
                 const mult = Math.max(8, Number(byName["倍数"].value) || 32);
@@ -348,14 +407,8 @@ app.registerExtension({
 
                 ov.style.display = anyVisible ? "" : "none";
 
-                // 自愈（决策 9）：未连线却透传开着 → 强制回自建
-                const hasLink = node.inputs?.[0]?.link != null;
-                if (!hasLink && byName["Latent来源"].value === true) {
-                    byName["Latent来源"].value = false;
-                    byName["Latent来源"].disabled = true;
-                    node._gswqApplyLocks();
-                    node._gswqUpdate();
-                }
+                // 自愈（决策 9）：未连线→锁定自建；有连线→解锁并默认透传
+                node._gswqSyncLinkState?.();
 
                 node._gswqWatchChanges?.();
             };
@@ -366,7 +419,12 @@ app.registerExtension({
                 const pass = byName["Latent来源"].value === true;
                 const manual = byName["尺寸模式"].value === true;
                 const swap = byName["输出方向"].value === true;
-                const hasLink = node.inputs?.[0]?.link != null;
+                // 输入槽 0 是「Latent来源」这个控件位，真正的 Latent 连线在最后一槽，按名字/类型找
+                const latSlot = (node.inputs || []).find((i) => i && (
+                    String(i.type || "").toUpperCase() === "LATENT" ||
+                    String(i.name || "").toLowerCase() === "latent"
+                ));
+                const hasLink = !!(latSlot && latSlot.link != null);
                 if (pass && hasLink) return swap ? "跟随输入 Latent · 已对调" : "跟随输入 Latent";
                 let [w, h] = manual ? calc(true) : calc(false);
                 if (swap) [w, h] = [h, w];
@@ -413,6 +471,7 @@ app.registerExtension({
             if (node._gswqRaf == null) {
                 const tick = () => {
                     if (node._gswqRaf == null) return;
+                    node._gswqSyncLinkState?.();
                     const vueMode = !!(window.LiteGraph && window.LiteGraph.vueNodesMode);
                     if (vueMode) {
                         if (node.flags?.collapsed) {
@@ -492,6 +551,7 @@ app.registerExtension({
                 byName["Latent来源"].value = true;
                 byName["Latent来源"].disabled = false;
             }
+            this._gswqSyncLinkState?.();
             this._gswqApplyLocks?.();
             this._gswqUpdate?.();
         };
@@ -504,19 +564,37 @@ app.registerExtension({
             const byName = this._gswqW;
             if (!byName || !byName["Latent来源"]) return;
             const src = byName["Latent来源"];
-            const hasLink = this.inputs?.[0]?.link != null;
+            // 还原时连线可能还没重放，也可能没有 type 字段 —— 名字/类型任一命中即认作 Latent 连线
+            const isLatentSlot = (i) => i && i.link != null &&
+                (String(i.name || "").toLowerCase() === "latent" || String(i.type || "").toUpperCase() === "LATENT");
+            const savedLatentLink = ((info && info.inputs) || []).some(isLatentSlot);
+            const liveLatentLink = (this.inputs || []).some(isLatentSlot);
+            const hasLink = savedLatentLink || liveLatentLink;
             if (!hasLink) {
                 // 没连线就只能自建
                 src.value = false;
                 src.disabled = true;
             } else {
-                // 有连线：保留工作流里保存的值（undefined 说明是旧工作流，按原来的自动透传处理）
-                src.value = src.value === undefined ? true : src.value === true;
+                // 有连线：保留工作流里保存的值（旧工作流没这一项 → 按自动透传处理）
+                src.value = src.value === undefined || src.value === null ? true : src.value === true;
                 src.disabled = false;
             }
+            // 还原窗口内（连线重放期间）不做 drift 判定；结束后按最终落盘值重建基线
+            const self = this;
+            this._gswqRestoring = true;
+            this._gswqHadLink = hasLink;
+            this._gswqManualOff = false;
+            this._gswqLastValue = src.value;
+            setTimeout(() => {
+                const w = self._gswqW?.["Latent来源"];
+                self._gswqRestoring = false;
+                if (!w) return;
+                self._gswqHadLink = hasLink;
+                self._gswqManualOff = hasLink && w.value === false;
+                self._gswqLastValue = w.value;
+            }, 320);
             this._gswqApplyLocks?.();
             this._gswqUpdate?.();
-            this._gswqRestoring = false; // 还原结束，之后的改动才计入「最后一次操作」
             this._gswqResetSnap?.();     // 以工作流里的值为基线，避免把旧值写回记忆
             setTimeout(() => { this._gswqLoading = false; }, 0);
         };
